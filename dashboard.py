@@ -28,7 +28,7 @@ db_tools = Chroma.from_documents(
 )
 
 TOOL_TYPES = ["All"] + sorted(df["tool_type"].dropna().unique())
-COST_OPTIONS = ["All", "Free Only", "No Enterprise (Free/Licensed)", "Any Budget"]
+COST_OPTIONS = ["All", "Free Only", "Paid Only", "Unknown Only"]
 COMPLEXITY = ["All", "Beginner (Low)", "Intermediate (Medium)", "Advanced (High)"]
 
 INVESTIGATION_TYPE_SCORE_MAP = {
@@ -57,6 +57,9 @@ def retrieve_tool_recommendations(
     initial_top_k: int = 30,
     final_top_k: int = 8,
 ) -> pd.DataFrame:
+    def _norm_text(value) -> str:
+        return str(value).strip().lower()
+
     recs = db_tools.similarity_search(query, k=initial_top_k)
     tool_ids_list = [rec.page_content.split()[0] for rec in recs]
 
@@ -68,10 +71,16 @@ def retrieve_tool_recommendations(
     if tool_type != "All":
         tool_recs = tool_recs[tool_recs["tool_type"] == tool_type]
 
-    if budget == "Free Only":
-        tool_recs = tool_recs[tool_recs["cost_tier"].isin(["Free", "Open Source", "Freemium"])]
-    elif budget == "No Enterprise (Free/Licensed)":
-        tool_recs = tool_recs[tool_recs["cost_tier"] != "Enterprise"]
+    budget_norm = _norm_text(budget)
+    cost_norm = tool_recs["cost_tier"].fillna("").map(_norm_text)
+    if budget_norm in {"free", "free only"}:
+        tool_recs = tool_recs[cost_norm.isin({"free", "free only", "open source", "freemium"})]
+    elif budget_norm in {"paid", "paid only"}:
+        tool_recs = tool_recs[cost_norm.isin({"paid", "enterprise", "licensed", "commercial"})]
+    elif budget_norm in {"unknown", "unknown only"}:
+        tool_recs = tool_recs[cost_norm.isin({"unknown", "n/a", "na", ""})]
+    elif budget_norm in {"no enterprise", "no enterprise (free/licensed)"}:
+        tool_recs = tool_recs[~cost_norm.isin({"enterprise"})]
 
     if complexity == "Beginner (Low)":
         tool_recs = tool_recs[tool_recs["technical_complexity"] == "Low"]
